@@ -12,6 +12,7 @@
   --akzent:#1d3557; --akzent-hell:#2f5d8a; --wahl:#c2410c; --rand:#c9ced6;
   --richtig:#166534; --richtig-bg:#e6f4ea; --falsch:#9f1d1d; --falsch-bg:#fbeaea;
   --merk-bg:#eef2f7; --radius:14px; --tap:56px;
+  --team1:#c2410c; --team2:#1d4ed8;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
@@ -127,7 +128,37 @@ th{font-size:.85rem;color:var(--gedaempft)}
 .dialog-hg{position:fixed;inset:0;background:rgba(17,24,39,.5);display:flex;
            align-items:center;justify-content:center;padding:20px;z-index:50}
 .dialog{background:#fff;border-radius:var(--radius);padding:22px;max-width:460px;width:100%}
-@media (prefers-reduced-motion:reduce){*{transition:none !important}}
+/* Spielelemente: Anzeige, Toast, Abzeichen, Team-Duell */
+.hud{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px;min-height:40px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:99px;background:#fff;
+      border:2px solid var(--rand);font-weight:700;font-size:1rem;margin:0}
+.chip.zeit{font-variant-numeric:tabular-nums;margin-left:auto}
+.chip.endspurt{border-color:var(--falsch);color:var(--falsch);animation:puls 1s infinite}
+.chip.team1{border-color:var(--team1);color:var(--team1)}
+.chip.team2{border-color:var(--team2);color:var(--team2)}
+@keyframes puls{50%{transform:scale(1.07)}}
+.toast{position:fixed;left:50%;top:16px;transform:translateX(-50%);background:var(--akzent);color:#fff;
+       padding:12px 22px;border-radius:99px;font-weight:700;z-index:60;box-shadow:0 6px 20px rgba(0,0,0,.25);
+       pointer-events:none;transition:opacity .4s;max-width:92vw;text-align:center}
+.abzeichen{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin:8px 0 12px}
+.abzeichen .ab{border:2px solid #e3b341;background:#fffbea;border-radius:14px;padding:12px;text-align:center}
+.abzeichen .ab .icon{font-size:2.2rem;display:block;line-height:1.2}
+.abzeichen .ab b{display:block}
+.abzeichen .ab small{color:var(--gedaempft);font-size:.85rem;display:block}
+.tau{display:flex;height:64px;border-radius:16px;overflow:hidden;margin:16px 0;border:3px solid var(--akzent);background:#dde2e8}
+.tau i{display:block;transition:flex-grow .8s}
+.tau .t1{background:var(--team1)}
+.tau .t2{background:var(--team2);border-left:3px solid #fff}
+.duell-kopf{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}
+.duell-team{font-size:1.4rem;font-weight:800}
+.duell-punkte{font-size:3.6rem;font-weight:900;line-height:1.05}
+.duell-uhr{font-size:2.6rem;font-weight:800;font-variant-numeric:tabular-nums;text-align:center;color:var(--akzent);min-width:120px}
+.duell-uhr.endspurt,#lp-uhr.endspurt{color:var(--falsch);animation:puls 1s infinite}
+.sieger{font-size:2rem;font-weight:900;text-align:center;margin:10px 0}
+.team-knopf.t1{border-color:var(--team1);color:var(--team1);font-weight:700}
+.team-knopf.t2{border-color:var(--team2);color:var(--team2);font-weight:700}
+.konfetti{position:fixed;inset:0;pointer-events:none;z-index:70}
+@media (prefers-reduced-motion:reduce){*{transition:none !important;animation:none !important}}
 @media print{
   body{background:#fff;font-size:11pt}
   button,.nicht-drucken,header.kopf{display:none !important}
@@ -146,6 +177,7 @@ th{font-size:.85rem;color:var(--gedaempft)}
     <h1>Bericht-Detektiv</h1>
     <div class="zeile">
       <span class="status" id="status"></span>
+      <button class="klein" id="effektknopf" type="button" aria-label="Ton und Konfetti ausschalten">🔊</button>
       <button class="klein" id="startknopf" type="button">Start</button>
     </div>
   </header>
@@ -580,7 +612,13 @@ const DATEN = {
   },
 
   /* Spielnamen-Würfel: Tiernamen + Zahl. Nie echte Namen. */
-  tiere: ["Adler", "Biber", "Dachs", "Falke", "Fuchs", "Gämse", "Luchs", "Marder", "Otter", "Rabe", "Steinbock", "Wolf", "Eule", "Hirsch", "Specht", "Murmeltier"]
+  tiere: ["Adler", "Biber", "Dachs", "Falke", "Fuchs", "Gämse", "Luchs", "Marder", "Otter", "Rabe", "Steinbock", "Wolf", "Eule", "Hirsch", "Specht", "Murmeltier"],
+
+  /* Team-Duell im Raum: zwei Teams, Namen frei änderbar */
+  teams: {
+    "1": { name: "Team Lupe", icon: "🔍" },
+    "2": { name: "Team Spürnase", icon: "🐾" }
+  }
 };
 
 /* ========================================================================
@@ -865,7 +903,9 @@ const Zustand = {
   raumDaten: null,      // letzter Stand aus der Datenbank (Lernende)
   infoSignatur: null,
   hinweis: "",
-  lp: { offen: false, code: Speicher.lies("lpRaum", null), daten: null, modus: "m1", anzeige: "steuerung", uebersichtModus: "m1", uebersichtLoesung: false, uebersichtVersion: "AB", taktLaeuft: null, details: false }
+  lp: { offen: false, code: Speicher.lies("lpRaum", null), daten: null, modus: "m1", anzeige: "steuerung", uebersichtModus: "m1", uebersichtLoesung: false, uebersichtVersion: "AB", taktLaeuft: null, details: false,
+        dauer: Speicher.lies("lpDauer", 480), autoEnde: null, siegGezeigt: null },
+  siegGezeigt: null
 };
 
 /* ========================================================================
@@ -1010,6 +1050,8 @@ async function meldeStand(teil) {
     b: l ? l.index : 0,
     t: l ? laufTotal(l) : 0,
     p: l ? l.punkte : 0,
+    bo: l ? Math.min(100, l.bonus) : 0,
+    se: l ? Math.min(30, l.besteSerie) : 0,
     zeit: Date.now()
   }, teil || {});
   // Wiederholung («Nur diese n nochmals», «Alle nochmals üben») in derselben Runde: Stand der
@@ -1021,9 +1063,11 @@ async function meldeStand(teil) {
       wert.b = Math.max(h.b, voll ? l.index : 0);
       wert.t = h.t;
       wert.p = Math.max(h.p, voll ? l.punkte : 0);
+      wert.bo = h.bo || 0;                    // Wiederholungen bringen keinen Bonus fürs Team
+      wert.se = h.se || 0;
     }
     if (!h || h.rd !== l.runde || h.m !== l.modus || h.v !== l.version || !l.wiederholung || wert.b > h.b) {
-      Zustand.haupt = { rd: wert.rd, m: wert.m, v: wert.v, b: wert.b, t: wert.t, p: wert.p };
+      Zustand.haupt = { rd: wert.rd, m: wert.m, v: wert.v, b: wert.b, t: wert.t, p: wert.p, bo: wert.bo, se: wert.se };
     }
   }
   await Sync.schreibSicher(`oeffentlich/raeume/${s.code}/spieler/${s.id}`, wert);
@@ -1082,9 +1126,11 @@ function wartenBild() {
     Zustand.hinweis ? el("p", { class: "rueckmeldung ok" }, Zustand.hinweis) : null,
     el("p", {}, info && info.status === "laeuft" ? "Die Übung startet gleich …" : "Warte, bis die Lehrperson eine Übung startet."),
     el("p", { class: "gedaempft" }, "Du musst nichts tippen. Die Übung erscheint von selbst.")),
+    teamStandElement(),
     el("div", { class: "zeile" },
       el("button", { class: "klein", type: "button", onclick: () => frage("Willst du den Raum verlassen?", raumVerlassen, "Ja, verlassen") }, "Raum verlassen")));
   Zustand.hinweis = "";
+  teamStandAktualisieren();
 }
 
 async function raumVerlassen() {
@@ -1127,8 +1173,15 @@ function laufStarten(modus, version, runde, auswahl, nochmals) {
     fehlerItems: [],                 // Aufgaben (Nummer in DATEN) mit mindestens einem Fehlversuch
     fallen: {},                      // Fehlermuster: Falle bzw. W-Frage -> Anzahl
     wiederholung: !!(auswahl && auswahl.length) || !!nochmals,
-    gezaehltW: {}                    // Modus 2: Satzteile, deren W-Frage schon gezählt wurde
+    gezaehltW: {},                   // Modus 2: Satzteile, deren W-Frage schon gezählt wurde
+    serie: 0, besteSerie: 0, bonus: 0, verlaufErst: [], dranbleiber: 0,   // Spielelemente
+    ende: null, zeitUm: false, endspurt: false
   };
+  // Countdown nur in der Hauptrunde im Raum (nicht bei Wiederholungen, nicht im Check-Bot)
+  const imRaum = Zustand.sitzung && Zustand.sitzung.art === "raum";
+  if (imRaum && runde && modus !== "m5" && !Zustand.lauf.wiederholung) {
+    Zustand.lauf.ende = laufEnde(Zustand.raumDaten && Zustand.raumDaten.info);
+  }
   meldeStand();
   gehe(modus === "m5" ? "checkbot" : "aufgabe");
 }
@@ -1142,6 +1195,7 @@ function aktuellesItem() {
 function itemGeloest() {
   const l = Zustand.lauf;
   if (l.fehler === 0) { l.punkte += 2; l.ersteVersuche++; } else { l.punkte += 1; }
+  spielItemGeloest(l);
 }
 
 /* Ein Fehlversuch: zählen, Fehlermuster sammeln, beim ersten Fehlversuch einer Aufgabe
@@ -1150,6 +1204,7 @@ const W_SCHLUESSEL = { "Wer?": "wer", "Was?": "was", "Wann?": "wann", "Wo?": "wo
 function fehlerVermerken(falle) {
   const l = Zustand.lauf;
   l.fehler++;
+  if (l.serie) { l.serie = 0; hudAktualisieren(); }   // Serie bricht beim ersten Fehlversuch ab
   [].concat(falle || []).forEach(f => { l.fallen[f] = (l.fallen[f] || 0) + 1; });
   if (l.fehler === 1) {
     const nr = l.reihenfolge[l.index];
@@ -1206,6 +1261,7 @@ function rahmenAufgabe(auftrag, ...inhalt) {
   const l = Zustand.lauf;
   const total = laufTotal(l);
   buehne.append(
+    hudElement(),
     el("div", { class: "nicht-drucken" },
       el("div", { class: "zeile", style: "justify-content:space-between" },
         el("span", { class: "gedaempft" }, modusInfo(l.modus).name),
@@ -1213,6 +1269,7 @@ function rahmenAufgabe(auftrag, ...inhalt) {
       el("div", { class: "leiste", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(total), "aria-valuenow": String(l.index) },
         el("i", { style: `width:${l.index / total * 100}%` }))),
     el("div", { class: "karte" }, el("h2", {}, auftrag), ...inhalt));
+  hudAktualisieren();
 }
 
 function weiterKnopf() {
@@ -1499,7 +1556,8 @@ function ergebnisBild() {
     Zustand.hinweis ? el("p", { class: "gedaempft" }, Zustand.hinweis) : null,
     el("h2", {}, geloest === total ? `Geschafft! Du hast alle ${total} Aufgaben gelöst.` : `Du hast ${geloest} von ${total} Aufgaben gelöst.`),
     el("p", {}, `Beim ersten Versuch richtig: ${l.ersteVersuche} von ${geloest}.`),
-    el("p", { class: "gedaempft" }, `Punkte: ${l.punkte} von ${geloest * 2}`),
+    el("p", { class: "gedaempft" }, `Punkte: ${l.punkte} von ${geloest * 2}` + (l.bonus ? ` + ${l.bonus} Serien-Bonus = ${l.punkte + l.bonus}` : "")),
+    abzeichenBlock(abzeichenFuer(l, total, geloest)),
     nochmals.length
       ? el("div", { class: "muster" },
           el("strong", {}, { m2: "Das übst du noch: diese W-Fragen", m3: "Das übst du noch: diese Anleitungen" }[l.modus]
@@ -1516,8 +1574,11 @@ function ergebnisBild() {
         : el("button", { class: nochmals.length ? "" : "primaer", type: "button", onclick: () => laufStarten(l.modus, l.version, 0) }, "Alle nochmals üben"),
       imRaum
         ? el("button", { type: "button", onclick: () => laufStarten(l.modus, l.version, l.runde, null, true) }, "Alle nochmals üben")
-        : el("button", { type: "button", onclick: () => gehe("allein") }, "Andere Übung"))));
+        : el("button", { type: "button", onclick: () => gehe("allein") }, "Andere Übung"))),
+    imRaum ? teamStandElement() : null);
   Zustand.hinweis = "";
+  teamStandAktualisieren();
+  if (total && geloest === total && !l.jubelGezeigt) { l.jubelGezeigt = true; Ton.spiele("fertig"); Konfetti.kurz(); }
 }
 
 /* ---------- MODUS 5: Check-Bot (regelbasiert, ohne KI, nichts wird gespeichert) ---------- */
@@ -1691,6 +1752,7 @@ function lpBild() {
   if (lp.anzeige === "rangliste" && KONFIG.ranglisteZeigen === true) { lpRangliste(); return; }
   if (lp.anzeige === "klassenziel" || lp.anzeige === "rangliste") { lpKlassenziel(); return; }
   if (lp.anzeige === "oftfalsch") { lpOftFalschBeamer(); return; }
+  if (lp.anzeige === "duell") { lpDuellBeamer(); return; }
 
   if (!ONLINE_EINGERICHTET) {
     buehne.append(el("div", { class: "karte" },
@@ -1737,7 +1799,8 @@ function lpBild() {
         el("div", {}, el("p", { class: "gedaempft" }, "Raum-Code"), el("p", { class: "code" }, lp.code)),
         el("div", { style: "text-align:right" },
           el("p", {}, laeuft ? `Läuft: ${modusInfo(info.modus).name}` : "Keine Übung läuft."),
-          el("p", { class: "gedaempft" }, `Runde ${info.runde}`))),
+          el("p", { class: "gedaempft" }, `Runde ${info.runde}`, info.teams ? " · Team-Duell" : ""),
+          laeuft && laufEnde(info) ? el("p", { id: "lp-uhr", style: "font-weight:800;font-size:1.4rem" }, "⏱ " + restText(laufEnde(info) - Date.now())) : null)),
       meldung),
     el("div", { class: "karte" },
       el("h3", {}, "1. Fassung für neue Spielerinnen und Spieler"),
@@ -1745,9 +1808,32 @@ function lpBild() {
       el("p", { class: "gedaempft" }, "Einzelne Lernende stellst du unten in der Liste um. Gilt ab der nächsten Übung."),
       el("h3", {}, "2. Übung wählen"),
       modusKnoepfe,
+      el("h3", {}, "3. Spielform"),
+      el("div", { class: "segment" },
+        el("button", { type: "button", class: info.teams ? "" : "an", "aria-pressed": String(!info.teams),
+          onclick: () => infoSchreiben({ teams: false }, meldung) }, "Alle zusammen"),
+        el("button", { type: "button", class: info.teams ? "an" : "", "aria-pressed": String(!!info.teams),
+          onclick: async () => { await infoSchreiben({ teams: true }, meldung); teamsErgaenzen().then(() => { lpTabelleZeichnen(); teamZahlenZeichnen(); }); } }, "Team-Duell")),
+      info.teams
+        ? el("div", { class: "zeile", style: "margin-top:8px" },
+            el("button", { class: "klein", type: "button", onclick: () => frage("Teams neu auslosen? Beide Teams werden gleich gross und bekommen gleich viele aus Version A und B.", async () => {
+              const karte = teamsAuslosen();
+              const r = await Sync.schreib(`oeffentlich/raeume/${lp.code}/team`, Object.keys(karte).length ? karte : null);
+              if (r.ok) { lp.daten.team = karte; lpTabelleZeichnen(); teamZahlenZeichnen(); }
+              else meldung.textContent = "Teams konnten nicht gespeichert werden.";
+            }, "Auslosen") }, "Teams auslosen"),
+            el("span", { class: "gedaempft", id: "lp-teamzahlen" }, ""),
+            el("p", { class: "gedaempft", style: "width:100%" }, "Wer neu dazukommt, landet automatisch im kleineren Team. Einzelne wechselst du unten in der Liste."))
+        : null,
+      el("h3", {}, "4. Zeit pro Runde"),
+      el("div", { class: "segment", style: "flex-wrap:wrap" }, [[0, "ohne"], [180, "3 Min."], [300, "5 Min."], [480, "8 Min."], [600, "10 Min."]].map(([sek, text]) =>
+        el("button", { type: "button", class: lp.dauer === sek ? "an" : "", "aria-pressed": String(lp.dauer === sek), style: "flex:1 1 90px",
+          onclick: () => { lp.dauer = sek; Speicher.schreib("lpDauer", sek); zeichnen(); } }, text))),
+      el("p", { class: "gedaempft" }, "Gilt ab dem nächsten Start. Ist die Zeit um, endet die Übung auf allen Geräten. Der Check-Bot läuft ohne Zeit."),
       el("div", { class: "zeile", style: "margin-top:14px" },
         el("button", { class: "primaer", type: "button",
-          onclick: () => infoSchreiben({ modus: lp.modus, runde: (info.runde || 0) + 1, status: "laeuft" }, meldung) },
+          onclick: () => infoSchreiben({ modus: lp.modus, runde: (info.runde || 0) + 1, status: "laeuft",
+                                         dauer: lp.modus === "m5" ? 0 : lp.dauer, start: Date.now() }, meldung) },
           laeuft ? "Neu starten" : "Übung starten"),
         el("button", { type: "button", disabled: !laeuft,
           onclick: () => infoSchreiben({ status: "beendet" }, meldung) }, "Übung beenden"))),
@@ -1767,6 +1853,9 @@ function lpBild() {
       el("h3", {}, "Oft falsch beim ersten Versuch (ohne Namen)"),
       el("div", { id: "lp-fehler" })),
     el("div", { class: "zeile nicht-drucken" },
+      info.teams
+        ? el("button", { class: "primaer", type: "button", onclick: () => { lp.details = false; lp.anzeige = "duell"; zeichnen(); } }, "Team-Duell für den Beamer")
+        : null,
       el("button", { type: "button", onclick: () => { lp.details = false; lp.anzeige = "klassenziel"; zeichnen(); } }, "Klassenziel für den Beamer"),
       el("button", { type: "button", onclick: () => { lp.details = false; lp.anzeige = "oftfalsch"; lp.oftNr = 0; lp.oftLoesung = false; zeichnen(); } }, "Oft falsch für den Beamer"),
       KONFIG.ranglisteZeigen === true
@@ -1777,6 +1866,7 @@ function lpBild() {
       el("button", { type: "button", onclick: () => frage("Raum schliessen? Alle Daten dieses Raums werden in der Datenbank gelöscht.", raumSchliessen, "Schliessen und löschen") }, "Raum schliessen")));
 
   lpTabelleZeichnen();
+  teamZahlenZeichnen();
   lpBeobachten();
 }
 
@@ -1786,7 +1876,7 @@ async function raumErstellen(meldung) {
     const r = await Sync.lies(`oeffentlich/raeume/${code}`);
     if (!r.ok) { meldung.textContent = r.status === 0 ? "Keine Verbindung zur Datenbank." : `Die Datenbank lehnt ab (${Sync.fehler}). Regeln prüfen (README_LP.md, Schritt 3).`; return; }
     if (r.daten) continue;     // Code ist besetzt
-    const info = { modus: "keiner", runde: 0, status: "warten", vStandard: "A", zeit: Date.now() };
+    const info = { modus: "keiner", runde: 0, status: "warten", vStandard: "A", teams: false, dauer: 0, start: 0, zeit: Date.now() };
     const w = await Sync.schreib(`oeffentlich/raeume/${code}`, { info });
     if (!w.ok) { meldung.textContent = `Raum konnte nicht erstellt werden (${Sync.fehler}).`; return; }
     Zustand.lp.code = code; Zustand.lp.daten = { info };
@@ -1825,9 +1915,11 @@ function lpBeobachten() {
     const infoAlt = infoSig(lp.daten && lp.daten.info);
     lp.daten = daten;
     if (!daten) return;
-    if (lp.anzeige === "rangliste" || lp.anzeige === "klassenziel") { zeichnen(); return; }
+    if (daten.info && daten.info.teams) teamsErgaenzen();
+    if (lp.anzeige === "rangliste" || lp.anzeige === "klassenziel" || lp.anzeige === "duell") { zeichnen(); return; }
     if (lp.anzeige === "steuerung" && infoAlt !== infoSig(daten.info) && darfNeuZeichnen()) { zeichnen(); return; }
     lpTabelleZeichnen();
+    teamZahlenZeichnen();
   });
 }
 
@@ -1854,8 +1946,10 @@ function lpTabelleZeichnen() {
   const zeigen = !!lp.details;
   // ohne Details: feste Reihenfolge nach Gerätekennung (verrät keine Namen), Spalte «Fassung» fehlt
   if (!zeigen) liste.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const mitTeams = !!info.teams;
+  const kopf = (zeigen ? ["Spielname", "Fassung"] : ["Gerät"]).concat(mitTeams ? ["Team"] : [], ["Übung", "Fortschritt", "Punkte"]);
   ziel.replaceChildren(el("table", {},
-    el("thead", {}, el("tr", {}, (zeigen ? ["Spielname", "Fassung", "Übung", "Fortschritt", "Punkte"] : ["Gerät", "Übung", "Fortschritt", "Punkte"]).map(t => el("th", {}, t)))),
+    el("thead", {}, el("tr", {}, kopf.map(t => el("th", {}, t)))),
     el("tbody", {}, liste.map((s, i) => {
       const geplant = zut[s.id] || info.vStandard || "A";
       const aktuell = s.m === info.modus && s.rd === info.runde;
@@ -1869,12 +1963,17 @@ function lpTabelleZeichnen() {
             if (r.ok) { lp.daten.zuteilung = Object.assign({}, zut, { [s.id]: neu }); lpTabelleZeichnen(); }
           } }, `${fassung(geplant)} ${geplant}`),
           s.v && s.v !== geplant && aktuell ? el("span", { class: "gedaempft" }, ` (jetzt ${fassung(s.v)})`) : null),
+        !mitTeams ? null : el("td", {}, (() => {
+          const t = teamVon(lp.daten, s.id);
+          return el("button", { class: `klein team-knopf ${t ? "t" + t : ""}`, type: "button", title: "Team wechseln", onclick: () => teamWechseln(s.id) },
+            t ? teamName(t) : "kein Team");
+        })()),
         el("td", {}, s.m && s.m !== "keiner" ? modusInfo(s.m).name + (aktuell ? "" : " (alt)") : "wartet"),
         el("td", {}, s.m === "m5" ? el("span", { class: "gedaempft" }, "offen, ohne Zählung")
           : el("div", { class: "zeile", style: "flex-wrap:nowrap" },
               el("div", { class: "minibalken", style: "flex:1" }, el("i", { style: `width:${anteil}%` })),
               el("span", {}, `${s.b || 0}/${s.t || 0}${s.t && s.b >= s.t ? " ✓" : ""}`))),
-        el("td", {}, String(s.p || 0)));
+        el("td", {}, String((s.p || 0) + (s.bo || 0)), s.bo ? el("span", { class: "gedaempft" }, ` (🔥+${s.bo})`) : null));
     }))));
 }
 
@@ -2010,9 +2109,10 @@ function lpRangliste() {
 }
 
 function lpExport() {
-  const zeilen = [["Spielname", "Fassung", "Übung", "Runde", "gelöst", "Aufgaben", "Punkte", "Zeit"]];
-  spielerListe().forEach(s => zeilen.push([s.n, `${fassung(s.v)} ${s.v}`, s.m && s.m !== "keiner" ? modusInfo(s.m).name : "-",
-    s.rd, s.b, s.t, s.p, new Date(s.zeit || Date.now()).toLocaleString("de-CH")]));
+  const zeilen = [["Spielname", "Fassung", "Team", "Übung", "Runde", "gelöst", "Aufgaben", "Punkte", "Serien-Bonus", "beste Serie", "Zeit"]];
+  spielerListe().forEach(s => { const t = teamVon(Zustand.lp.daten, s.id); zeilen.push([s.n, `${fassung(s.v)} ${s.v}`, t ? DATEN.teams[t].name : "-",
+    s.m && s.m !== "keiner" ? modusInfo(s.m).name : "-",
+    s.rd, s.b, s.t, s.p, s.bo || 0, s.se || 0, new Date(s.zeit || Date.now()).toLocaleString("de-CH")]); });
   // Oft falsch (anonyme Zähler pro Aufgabe) für die formative Auswertung
   const fehler = ["m1", "m2", "m3", "m4"].flatMap(m => oftFalsch(m));
   if (fehler.length) {
@@ -2124,6 +2224,389 @@ function lpUebersicht() {
       el("button", { class: "primaer", type: "button", onclick: () => { lp.anzeige = "steuerung"; zeichnen(); } }, "Zurück"),
       el("button", { type: "button", onclick: () => window.print() }, mitLoesung ? "Lösungen drucken" : "Papierfassung drucken")));
 }
+
+/* ========================================================================
+   5b. SPIELELEMENTE: Team-Duell, Serien-Bonus, Countdown, Abzeichen,
+   Ton und Konfetti (pro Gerät abschaltbar: Knopf 🔊 oben rechts).
+   Team-Duell und Countdown nur im Raum; Serien-Bonus, Abzeichen, Ton und
+   Konfetti auch beim Allein-Üben. In der Datenbank stehen nur Zahlen und
+   die Team-Nummer (1 oder 2) pro zufälliger Gerätekennung.
+   ======================================================================== */
+
+/* ---------- Ton: kurze Töne aus dem Browser, keine Dateien ---------- */
+const Ton = (() => {
+  let ctx = null;
+  const an = () => Speicher.lies("effekte", KONFIG.effekteStandard !== false);
+  function kontext() {
+    if (!ctx) {
+      const A = window.AudioContext || window.webkitAudioContext;
+      if (!A) return null;
+      try { ctx = new A(); } catch (e) { return null; }
+    }
+    if (ctx.state === "suspended") { try { ctx.resume(); } catch (e) {} }
+    return ctx;
+  }
+  // [Frequenz Hz, Beginn s, Dauer s]
+  const MUSTER = {
+    richtig:  [[660, 0, .09], [880, .09, .12]],
+    serie:    [[523, 0, .08], [659, .08, .08], [784, .16, .08], [1047, .24, .2]],
+    endspurt: [[440, 0, .12], [440, .22, .12]],
+    zeitum:   [[523, 0, .16], [392, .18, .32]],
+    fertig:   [[784, 0, .1], [1047, .1, .28]],
+    sieg:     [[523, 0, .12], [659, .12, .12], [784, .24, .12], [1047, .36, .32], [784, .62, .12], [1047, .76, .5]]
+  };
+  return {
+    get an() { return an(); },
+    umschalten() { Speicher.schreib("effekte", !an()); },
+    entsperren() { if (an()) kontext(); },
+    spiele(name) {
+      if (!an() || !MUSTER[name]) return;
+      const k = kontext();
+      if (!k) return;
+      const t = k.currentTime + .02;
+      MUSTER[name].forEach(([f, start, dauer]) => {
+        const o = k.createOscillator(), g = k.createGain();
+        o.type = "triangle"; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t + start);
+        g.gain.exponentialRampToValueAtTime(0.18, t + start + .02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + start + dauer);
+        o.connect(g); g.connect(k.destination);
+        o.start(t + start); o.stop(t + start + dauer + .05);
+      });
+    }
+  };
+})();
+document.addEventListener("pointerdown", () => Ton.entsperren(), { once: true });
+
+/* ---------- Konfetti: Leinwand über der Seite, 2-3 Sekunden ---------- */
+const Konfetti = (() => {
+  const ruhig = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function los(anzahl, dauerMs) {
+    if (!Ton.an || ruhig()) return;
+    const c = el("canvas", { class: "konfetti", "aria-hidden": "true" });
+    document.body.append(c);
+    const w = c.width = window.innerWidth, h = c.height = window.innerHeight;
+    const g = c.getContext("2d");
+    const farben = ["#c2410c", "#1d4ed8", "#e3b341", "#166534", "#db2777"];
+    const teile = Array.from({ length: anzahl }, () => ({
+      x: w / 2 + (Math.random() - .5) * w * .4, y: h * .35,
+      vx: (Math.random() - .5) * 14, vy: -Math.random() * 14 - 4,
+      r: Math.random() * Math.PI, vr: (Math.random() - .5) * .3,
+      s: 6 + Math.random() * 7, f: farben[Math.floor(Math.random() * farben.length)]
+    }));
+    const t0 = performance.now();
+    (function bild(t) {
+      const alter = t - t0;
+      g.clearRect(0, 0, w, h);
+      teile.forEach(p => {
+        p.vy += .35; p.vx *= .99; p.x += p.vx; p.y += p.vy; p.r += p.vr;
+        g.save(); g.translate(p.x, p.y); g.rotate(p.r);
+        g.globalAlpha = Math.max(0, 1 - alter / dauerMs);
+        g.fillStyle = p.f; g.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2);
+        g.restore();
+      });
+      if (alter < dauerMs) requestAnimationFrame(bild); else c.remove();
+    })(t0);
+  }
+  return { kurz: () => los(70, 1800), gross: () => los(180, 3200) };
+})();
+
+function toast(text) {
+  const alt = $("#toast"); if (alt) alt.remove();
+  const t = el("div", { class: "toast", id: "toast", role: "status" }, text);
+  document.body.append(t);
+  setTimeout(() => { t.style.opacity = "0"; }, 1800);
+  setTimeout(() => t.remove(), 2200);
+}
+
+/* ---------- Effekte-Knopf in der Kopfzeile ---------- */
+function effekteKnopfZeichnen() {
+  const k = $("#effektknopf");
+  if (!k) return;
+  k.textContent = Ton.an ? "🔊" : "🔇";
+  k.setAttribute("aria-label", Ton.an ? "Ton und Konfetti ausschalten" : "Ton und Konfetti einschalten");
+  k.title = k.getAttribute("aria-label");
+}
+$("#effektknopf").addEventListener("click", () => { Ton.umschalten(); effekteKnopfZeichnen(); if (Ton.an) Ton.spiele("richtig"); });
+effekteKnopfZeichnen();
+
+/* ---------- Serien-Bonus: 3 in Folge +1, 5 in Folge +2, 10 in Folge +2 ---------- */
+function spielItemGeloest(l) {
+  const erst = l.fehler === 0;
+  l.verlaufErst.push(erst);
+  if (!erst) { l.dranbleiber++; l.serie = 0; Ton.spiele("richtig"); hudAktualisieren(); return; }
+  l.serie++;
+  l.besteSerie = Math.max(l.besteSerie, l.serie);
+  const bonus = l.serie === 3 ? 1 : (l.serie >= 5 && l.serie % 5 === 0 ? 2 : 0);
+  if (bonus) {
+    l.bonus += bonus;
+    Ton.spiele("serie");
+    toast(`🔥 ${l.serie} richtig in Folge! +${bonus} Bonus`);
+    if (l.serie >= 5) Konfetti.kurz();
+  } else {
+    Ton.spiele("richtig");
+  }
+  hudAktualisieren();
+}
+
+/* ---------- Teams ---------- */
+function teamVon(daten, id) {
+  const t = daten && daten.team && daten.team[id];
+  return t === "1" || t === "2" ? t : null;
+}
+function teamName(t) { return DATEN.teams[t] ? `${DATEN.teams[t].icon} ${DATEN.teams[t].name}` : ""; }
+
+/* Punkte pro Team in der laufenden Runde. Ungleich grosse Teams werden hochgerechnet. */
+function teamStand(daten) {
+  const info = (daten && daten.info) || {};
+  const sp = (daten && daten.spieler) || {};
+  const st = { "1": { summe: 0, n: 0, serien: 0 }, "2": { summe: 0, n: 0, serien: 0 } };
+  Object.entries(sp).forEach(([id, s]) => {
+    const t = teamVon(daten, id);
+    if (!t) return;
+    st[t].n++;
+    if (s.m === info.modus && s.rd === info.runde && s.m !== "m5" && s.m !== "keiner") {
+      st[t].summe += (s.p || 0) + (s.bo || 0);
+      if ((s.se || 0) >= 3) st[t].serien++;
+    }
+  });
+  const max = Math.max(st["1"].n, st["2"].n);
+  ["1", "2"].forEach(t => {
+    const x = st[t];
+    x.hochgerechnet = x.n > 0 && x.n < max;
+    x.punkte = x.hochgerechnet ? Math.round(x.summe * max / x.n) : x.summe;
+  });
+  st.fuehrt = st["1"].punkte === st["2"].punkte ? null : (st["1"].punkte > st["2"].punkte ? "1" : "2");
+  return st;
+}
+
+/* Auslosen: Lernende nach Fassung A/B trennen, mischen und abwechselnd verteilen,
+   damit beide Teams gleich gross sind und gleich viele A und B haben. */
+function teamsAuslosen() {
+  const lp = Zustand.lp;
+  const d = lp.daten || {};
+  const info = d.info || {};
+  const zut = d.zuteilung || {};
+  const ids = Object.keys(d.spieler || {});
+  const nachVersion = { A: [], B: [] };
+  ids.forEach(id => nachVersion[(zut[id] || info.vStandard) === "B" ? "B" : "A"].push(id));
+  const karte = {};
+  const zahl = { "1": 0, "2": 0 };
+  let naechstes = Math.random() < .5 ? "1" : "2";
+  ["A", "B"].forEach(v => mischen(nachVersion[v]).forEach(id => {
+    if (zahl["1"] !== zahl["2"]) naechstes = zahl["1"] < zahl["2"] ? "1" : "2";
+    karte[id] = naechstes; zahl[naechstes]++;
+    naechstes = naechstes === "1" ? "2" : "1";
+  }));
+  return karte;
+}
+
+/* Neue Lernende kommen automatisch ins kleinere Team (bei Gleichstand: weniger von ihrer Fassung). */
+const teamVergabeLaeuft = new Set();
+async function teamsErgaenzen() {
+  const lp = Zustand.lp;
+  const d = lp.daten;
+  if (!d || !d.info || !d.info.teams || !d.spieler) return;
+  const team = Object.assign({}, d.team || {});
+  const zut = d.zuteilung || {};
+  for (const id of Object.keys(d.spieler)) {
+    if (team[id] === "1" || team[id] === "2" || teamVergabeLaeuft.has(id)) continue;
+    const v = (zut[id] || d.info.vStandard) === "B" ? "B" : "A";
+    const zaehle = (t, nurV) => Object.entries(team).filter(([i, x]) => x === t && (!nurV || ((zut[i] || d.info.vStandard) === "B" ? "B" : "A") === v)).length;
+    let t = zaehle("1") < zaehle("2") ? "1" : zaehle("2") < zaehle("1") ? "2" : (zaehle("1", true) <= zaehle("2", true) ? "1" : "2");
+    teamVergabeLaeuft.add(id);
+    const r = await Sync.schreib(`oeffentlich/raeume/${lp.code}/team/${id}`, t);
+    teamVergabeLaeuft.delete(id);
+    if (r.ok) { team[id] = t; d.team = Object.assign({}, d.team || {}, { [id]: t }); }
+  }
+}
+
+async function teamWechseln(id) {
+  const lp = Zustand.lp;
+  const alt = teamVon(lp.daten, id);
+  const neu = alt === "1" ? "2" : "1";
+  const r = await Sync.schreib(`oeffentlich/raeume/${lp.code}/team/${id}`, neu);
+  if (r.ok) { lp.daten.team = Object.assign({}, lp.daten.team || {}, { [id]: neu }); lpTabelleZeichnen(); teamZahlenZeichnen(); }
+}
+
+function teamZahlenZeichnen() {
+  const z = $("#lp-teamzahlen");
+  if (!z) return;
+  const st = teamStand(Zustand.lp.daten);
+  z.textContent = `${teamName("1")}: ${st["1"].n} · ${teamName("2")}: ${st["2"].n}`;
+}
+
+/* ---------- Countdown ---------- */
+function laufEnde(info) {
+  if (!info || !info.dauer || !info.start || info.status !== "laeuft") return null;
+  return info.start + info.dauer * 1000;
+}
+function restText(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/* ---------- Anzeige während der Übung (Punkte, Serie, Team, Zeit) ---------- */
+function hudElement() { return el("div", { class: "hud nicht-drucken", id: "hud", "aria-live": "off" }); }
+
+function hudAktualisieren() {
+  const h = $("#hud");
+  const l = Zustand.lauf;
+  if (!h || !l) return;
+  const zuvor = h.dataset.sig || "";
+  const teile = [el("span", { class: "chip" }, `⭐ ${l.punkte + l.bonus} Punkte`)];
+  if (l.serie >= 2) teile.push(el("span", { class: "chip" }, `🔥 ${l.serie} in Folge`));
+  const s = Zustand.sitzung, d = Zustand.raumDaten;
+  if (s && s.art === "raum" && d && d.info && d.info.teams && !l.wiederholung) {
+    const t = teamVon(d, s.id);
+    if (t) {
+      const st = teamStand(d);
+      const anderes = t === "1" ? "2" : "1";
+      teile.push(el("span", { class: `chip team${t}` }, `${DATEN.teams[t].icon} ${st[t].punkte} : ${st[anderes].punkte} ${DATEN.teams[anderes].icon}`));
+    }
+  }
+  if (l.ende) {
+    const rest = l.ende - Date.now();
+    teile.push(el("span", { class: "chip zeit" + (rest <= 30000 ? " endspurt" : "") }, `⏱ ${restText(rest)}`));
+  }
+  const sig = teile.map(t => t.className + t.textContent).join("|");
+  if (sig === zuvor) return;
+  h.dataset.sig = sig;
+  h.replaceChildren(...teile);
+}
+
+/* ---------- Teamstand auf Warte- und Ergebnisbild (aktualisiert sich selbst) ---------- */
+function teamStandElement() { return el("div", { id: "team-stand" }); }
+
+function teamStandAktualisieren() {
+  const z = $("#team-stand");
+  if (!z) return;
+  const s = Zustand.sitzung, d = Zustand.raumDaten;
+  if (!s || s.art !== "raum" || !d || !d.info || !d.info.teams) { z.replaceChildren(); z.dataset.sig = ""; return; }
+  const t = teamVon(d, s.id);
+  const info = d.info;
+  const st = teamStand(d);
+  const anderes = t === "1" ? "2" : "1";
+  const zahlen = `${teamName("1")} ${st["1"].punkte} : ${st["2"].punkte} ${teamName("2")}`;
+  const kopf = t ? el("p", { class: `chip team${t}`, style: "display:inline-flex" }, `Du spielst für ${teamName(t)}`) : el("p", { class: "gedaempft" }, "Die Lehrperson teilt dich gleich einem Team zu.");
+  let inhalt;
+  if (info.status === "beendet" && info.modus !== "keiner" && info.modus !== "m5") {
+    const sieger = st.fuehrt;
+    inhalt = [el("p", { class: "sieger" }, sieger ? `🏆 ${teamName(sieger)} gewinnt!` : "🤝 Unentschieden!"), el("p", { style: "text-align:center" }, zahlen)];
+    const schluessel = `${s.code}_${info.runde}`;
+    if (Zustand.siegGezeigt !== schluessel) {
+      Zustand.siegGezeigt = schluessel;
+      if (!sieger || sieger === t) { Ton.spiele("sieg"); Konfetti.gross(); }
+      else Ton.spiele("fertig");
+    }
+    if (t && sieger && sieger !== t) inhalt.push(el("p", { style: "text-align:center" }, "Knapp! In der nächsten Runde holt ihr sie ein."));
+  } else if (info.status === "laeuft" && info.modus !== "m5") {
+    inhalt = [el("p", {}, el("b", {}, "Zwischenstand: "), zahlen)];
+  } else {
+    inhalt = [];
+  }
+  const karte = el("div", { class: "karte" }, kopf, ...inhalt);
+  if (z.dataset.sig === karte.textContent) return;
+  z.dataset.sig = karte.textContent;
+  z.replaceChildren(karte);
+}
+
+/* ---------- Abzeichen am Schluss: jede und jeder bekommt mindestens eines ---------- */
+function abzeichenFuer(l, total, geloest) {
+  const a = [];
+  if (total && geloest === total) a.push(["🔍", "Spürnase", "Alle Aufgaben gelöst"]);
+  if (total && geloest === total && l.ersteVersuche === total) a.push(["🎯", "Volltreffer", "Alles beim ersten Versuch richtig"]);
+  if (l.besteSerie >= 5) a.push(["🔥", "Serienprofi", `${l.besteSerie} richtig in Folge`]);
+  else if (l.besteSerie >= 3) a.push(["✨", "Serienstarter", `${l.besteSerie} richtig in Folge`]);
+  const v = l.verlaufErst, h = Math.floor(v.length / 2);
+  if (v.length >= 6) {
+    const vorne = v.slice(0, h).filter(Boolean).length / h;
+    const hinten = v.slice(h).filter(Boolean).length / (v.length - h);
+    if (hinten > vorne) a.push(["🚀", "Aufholjagd", "Die zweite Hälfte lief besser als die erste"]);
+  }
+  if (l.dranbleiber >= 2) a.push(["💪", "Dranbleiber", `${l.dranbleiber} Aufgaben trotz Fehler gelöst`]);
+  const s = Zustand.sitzung, d = Zustand.raumDaten;
+  const t = s && s.art === "raum" && d && d.info && d.info.teams && !l.wiederholung ? teamVon(d, s.id) : null;
+  if (t && l.punkte + l.bonus > 0) a.push(["🤝", "Teamplayer", `${l.punkte + l.bonus} Punkte für ${DATEN.teams[t].name}`]);
+  if (!a.length) a.push(["🕵️", "Detektiv im Einsatz", "Du hast mitgemacht. Bleib dran!"]);
+  return a;
+}
+
+function abzeichenBlock(liste) {
+  return el("div", {},
+    el("h3", {}, liste.length === 1 ? "Dein Abzeichen" : "Deine Abzeichen"),
+    el("div", { class: "abzeichen" }, liste.map(([icon, name, text]) =>
+      el("div", { class: "ab" }, el("span", { class: "icon", "aria-hidden": "true" }, icon), el("b", {}, name), el("small", {}, text)))));
+}
+
+/* ---------- LP: Team-Duell für den Beamer ---------- */
+function lpDuellBeamer() {
+  const lp = Zustand.lp;
+  const d = lp.daten || {};
+  const info = d.info || {};
+  const st = teamStand(d);
+  const p1 = st["1"].punkte, p2 = st["2"].punkte;
+  const ende = laufEnde(info);
+  const vorbei = info.status === "beendet";
+  const t = (nr) => el("div", { class: "duell-team", style: `color:var(--team${nr});text-align:${nr === "1" ? "left" : "right"}` },
+    el("div", {}, teamName(nr)), el("div", { class: "duell-punkte" }, String(st[nr].punkte)),
+    el("div", { class: "gedaempft", style: "font-weight:400" }, `${st[nr].n} im Team${st[nr].serien ? ` · 🔥 ${st[nr].serien} ${st[nr].serien === 1 ? "Serie" : "Serien"}` : ""}`));
+  buehne.append(el("div", { class: "karte" },
+    el("h2", { style: "text-align:center" }, info.modus && info.modus !== "keiner" ? `Team-Duell: ${modusInfo(info.modus).name}` : "Team-Duell"),
+    el("div", { class: "duell-kopf" }, t("1"),
+      el("div", { class: "duell-uhr", id: "duell-uhr" }, ende ? restText(ende - Date.now()) : (vorbei ? "Ende" : "")), t("2")),
+    el("div", { class: "tau", role: "img", "aria-label": `${DATEN.teams["1"].name} ${p1}, ${DATEN.teams["2"].name} ${p2}` },
+      el("i", { class: "t1", style: `flex-grow:${p1 + p2 ? p1 : 1}` }), el("i", { class: "t2", style: `flex-grow:${p1 + p2 ? p2 : 1}` })),
+    vorbei && info.modus !== "keiner"
+      ? el("p", { class: "sieger" }, st.fuehrt ? `🏆 ${teamName(st.fuehrt)} gewinnt!` : "🤝 Unentschieden! Beide Teams sind stark.")
+      : el("p", { style: "text-align:center" }, info.status === "laeuft" ? (st.fuehrt ? `${teamName(st.fuehrt)} führt.` : "Gleichstand!") : "Gleich geht es los."),
+    (st["1"].hochgerechnet || st["2"].hochgerechnet)
+      ? el("p", { class: "gedaempft", style: "text-align:center" }, "Das kleinere Team wird hochgerechnet, damit es fair bleibt.")
+      : null,
+    el("p", { class: "gedaempft", style: "text-align:center" }, "2 Punkte beim ersten Versuch, 1 Punkt mit Hilfe. 🔥 Serien-Bonus: 3 in Folge +1, 5 in Folge +2."),
+    el("div", { class: "zeile nicht-drucken", style: "justify-content:center" },
+      el("button", { class: "primaer", type: "button", onclick: () => { lp.anzeige = "steuerung"; zeichnen(); } }, "Zurück zur Steuerung"))));
+  const schluessel = `${lp.code}_${info.runde}`;
+  if (vorbei && info.modus !== "keiner" && info.modus !== "m5" && lp.siegGezeigt !== schluessel && (p1 || p2)) {
+    lp.siegGezeigt = schluessel; Ton.spiele("sieg"); Konfetti.gross();
+  }
+  if (lp.code) lpBeobachten();
+}
+
+/* ---------- Takt im Gerät (2× pro Sekunde): Uhr, Zeit um, Endspurt, LP beendet automatisch ---------- */
+function spielTick() {
+  const l = Zustand.lauf;
+  if (l && l.ende && Zustand.bildschirm === "aufgabe" && !l.zeitUm) {
+    const rest = l.ende - Date.now();
+    if (rest <= 30000 && !l.endspurt) { l.endspurt = true; Ton.spiele("endspurt"); toast("⏱ Endspurt: noch 30 Sekunden!"); }
+    if (rest <= 0) {
+      l.zeitUm = true;
+      Ton.spiele("zeitum");
+      Zustand.hinweis = "⏱ Die Zeit ist um!";
+      meldeStand();
+      gehe("ergebnis");
+      return;
+    }
+  }
+  hudAktualisieren();
+  teamStandAktualisieren();
+  const lp = Zustand.lp;
+  const info = lp.daten && lp.daten.info;
+  if (lp.code && info) {
+    const ende = laufEnde(info);
+    const uhr = $("#duell-uhr") || $("#lp-uhr");
+    if (uhr && ende) {
+      const rest = ende - Date.now();
+      uhr.textContent = (uhr.id === "lp-uhr" ? "⏱ " : "") + restText(rest);
+      uhr.classList.toggle("endspurt", rest <= 30000);
+    }
+    if (ende && Date.now() >= ende + 1500 && lp.autoEnde !== info.runde) {
+      lp.autoEnde = info.runde;
+      infoSchreiben({ status: "beendet" });
+    }
+  }
+}
+setInterval(spielTick, 500);
 
 /* ========================================================================
    6. START
