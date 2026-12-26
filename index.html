@@ -706,16 +706,23 @@ const Sync = (() => {
     return idToken ? `${basis}?auth=${encodeURIComponent(idToken)}` : basis;
   };
 
+  const ZEITLIMIT_MS = 10000;   // hängt eine Anfrage länger, gilt sie als gescheitert wie bei fehlendem Netz
+
   async function anfrage(pfad, methode, koerper) {
     if (!CONFIG.datenbank) { letzterFehler = "nicht eingerichtet"; return { ok: false, status: 0 }; }
+    const mitKoerper = koerper !== undefined;
+    const abbruch = typeof AbortController === "function" ? new AbortController() : null;
+    const uhr = abbruch ? setTimeout(() => abbruch.abort(), ZEITLIMIT_MS) : null;
     try {
       const antwort = await fetch(url(pfad), {
         method: methode,
-        headers: koerper !== undefined ? { "Content-Type": "application/json" } : undefined,
-        body: koerper !== undefined ? JSON.stringify(koerper) : undefined,
+        headers: mitKoerper ? { "Content-Type": "application/json" } : undefined,
+        body: mitKoerper ? JSON.stringify(koerper) : undefined,
+        signal: abbruch ? abbruch.signal : undefined,
       });
       if (!antwort.ok) {
         letzterFehler = `HTTP ${antwort.status}`;
+        // 401/403 heisst: die Regeln greifen. Das ist kein Programmfehler.
         return { ok: false, status: antwort.status };
       }
       letzterFehler = null;
@@ -723,6 +730,8 @@ const Sync = (() => {
     } catch (e) {
       letzterFehler = "kein Netz";
       return { ok: false, status: 0 };
+    } finally {
+      clearTimeout(uhr);
     }
   }
 
@@ -737,19 +746,129 @@ const Sync = (() => {
     return id;
   }
 
-  async function nachliefern() {
-    const liste = ablage.lies(WARTESCHLANGE, []);
-    if (!liste.length) return 0;
-    let geliefert = 0;
-    while (liste.length) {
-      const { pfad, wert } = liste[0];
-      const r = await anfrage(pfad, "PUT", wert);
-      if (r.ok) { liste.shift(); geliefert++; continue; }
-      if (r.status === 0) break;
-      liste.shift();
+  /* Offline-Rückfall: Schreibvorgänge, die am Netz scheitern (nicht an den Regeln),
+     kommen in eine Warteschlange auf dem Gerät und werden beim nächsten
+     erfolgreichen Zugriff in der ursprünglichen Reihenfolge nachgeliefert.
+     Höchstens eine Nachlieferung läuft gleichzeitig, und die Warteschlange wird nach
+     jedem Schritt frisch gelesen: was währenddessen dazukommt, geht nicht verloren.
+     Serverfehler (408, 429, alle 5xx) gelten wie fehlendes Netz: der Eintrag bleibt in der
+     Warteschlange und wird so rasch wie möglich nachgeliefert (nach 2, 4, 8, dann alle 15
+     Sekunden, auch ohne Takt). Lehnen die Regeln ab (400, 401, 403), wird nicht wiederholt,
+     sondern den Lernenden angezeigt, was nicht gespeichert wurde. */
+  let liefert = false, lieferung = Promise.resolve(0);
+  const abgelehnt = new Map();          // Nummer des Eintrags -> HTTP-Status (Regeln lehnen ab)
+  const gleich = (a, b) => a.pfad === b.pfad && a.zeit === b.zeit && a.nr === b.nr;
+  const voruebergehend = (s) => s === 0 || s === 408 || s === 429 || (s >= 500 && s <= 599);
+  const WARTEZEIT_MS = 8000;            // so lange wartet schreibSicher höchstens auf die Lieferung
+
+  /* Nicht gespeicherte Eingaben (abgelehnt oder nirgends ablegbar): bleiben auf dem Gerät vermerkt, bis für
+     denselben Pfad etwas angenommen wird. */
+  const ABGELEHNT = "syncNichtGespeichert";   // Speicher trennt schon pro App
+  let abgelehntImSpeicher = [];          // falls die Ablage nichts annimmt
+  let beiAblehnung = null;
+  let gemerkt = ablage.lies(ABGELEHNT, []);
+
+  function merkeAblehnung(liste) {
+    gemerkt = abgelehntImSpeicher = liste;
+    ablage.schreib(ABGELEHNT, liste);
+    if (typeof beiAblehnung === "function") beiAblehnung(liste);
+    zeigeNichtGespeichert();
+  }
+  function nichtGespeichert(pfad, aufgaben, status) {
+    const alt = gemerkt.find(e => e.pfad === pfad);
+    merkeAblehnung([...gemerkt.filter(e => e.pfad !== pfad),
+      { pfad, status, zeit: Date.now(), aufgaben: Object.assign({}, alt && alt.aufgaben, aufgaben) }]);
+  }
+  function dochGespeichert(pfad) {
+    if (gemerkt.some(e => e.pfad === pfad)) merkeAblehnung(gemerkt.filter(e => e.pfad !== pfad));
+  }
+
+  // Sichtbarer Hinweis: oben eine Liste, dazu bei jeder betroffenen Aufgabe (Element mit data-aufgabe="3")
+  function zeigeNichtGespeichert() {
+    if (typeof document === "undefined" || !document.body || !document.createElement) return;
+    for (const alt of [...document.querySelectorAll(".sync-nicht-gespeichert")]) alt.remove();
+    if (!gemerkt.length) return;
+    const stil = "margin:8px 0;padding:10px 14px;border:3px solid #b3261e;border-radius:8px;" +
+                 "background:#fdecea;color:#410e0b;font-weight:600";
+    const kasten = (text) => {
+      const k = document.createElement("div");
+      k.className = "sync-nicht-gespeichert"; k.setAttribute("role", "alert"); k.style.cssText = stil;
+      k.textContent = text;
+      return k;
+    };
+    const kurz = (t) => { t = String(t == null ? "" : t); return t.length > 200 ? t.slice(0, 200) + " …" : t; };
+    const zeilen = [];
+    for (const e of gemerkt) for (const [aufgabe, antwort] of Object.entries(e.aufgaben || {})) {
+      const name = aufgabe ? `Aufgabe ${aufgabe}` : "Eine Eingabe";
+      const text = `Nicht gespeichert: ${name}${antwort ? `, deine Antwort «${kurz(antwort)}»` : ""}.`;
+      zeilen.push(text);
+      const feld = aufgabe && [...document.querySelectorAll("[data-aufgabe]")].find(x => x.getAttribute("data-aufgabe") === aufgabe);
+      if (feld) feld.appendChild(kasten(text + " Zeig sie deiner Lehrperson."));
     }
-    ablage.schreib(WARTESCHLANGE, liste);
-    return geliefert;
+    const oben = kasten((zeilen.join(" ") || "Nicht gespeichert: eine Eingabe.") + " Zeig das deiner Lehrperson.");
+    oben.id = "syncNichtGespeichert";
+    document.body.insertBefore(oben, document.body.firstChild);
+  }
+
+  /* Eigener Nachliefer-Zeitgeber, solange etwas wegen Netz oder Server wartet. */
+  let nochmalUhr = null, nochmalMs = 2000;
+  function spaeterNochmal() {
+    if (nochmalUhr) return;
+    nochmalUhr = setTimeout(() => { nochmalUhr = null; nachliefern(); }, nochmalMs);
+    if (nochmalUhr && typeof nochmalUhr.unref === "function") nochmalUhr.unref();
+    nochmalMs = Math.min(nochmalMs * 2, 15000);
+  }
+
+  function puffern(pfad, wert, neu) {
+    // PUT überschreibt: ein älterer wartender Wert für denselben Pfad ist überholt.
+    const nr = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const vorher = ablage.lies(WARTESCHLANGE, []);
+    const zaehler = !!(wert && wert[".sv"]);          // Zähler (increment) ersetzen einander nicht
+    const rest = zaehler ? vorher : vorher.filter(e => e.pfad !== pfad);
+    // Welche Aufgaben in diesem Wert stecken: auch die des ersetzten Eintrags nicht vergessen
+    const alt = vorher.find(e => e.pfad === pfad);
+    const aufgaben = Object.assign({}, alt && alt.aufgaben, neu);
+    ablage.schreib(WARTESCHLANGE, [...rest, { pfad, wert, zeit: Date.now(), nr, aufgaben }]);
+    if (ablage.lies(WARTESCHLANGE, []).some(e => e.nr === nr)) return nr;
+    ablage.schreib(WARTESCHLANGE, rest);  // Ablage nimmt nichts an (voll): überholte Werte trotzdem entfernen
+    return null;
+  }
+
+  function nachliefern() {
+    if (liefert) return lieferung;
+    liefert = true;
+    lieferung = (async () => {
+      let geliefert = 0;
+      try {
+        for (;;) {
+          const eintrag = ablage.lies(WARTESCHLANGE, [])[0];
+          if (!eintrag) break;
+          const r = await anfrage(eintrag.pfad, "PUT", eintrag.wert);
+          if (!r.ok && voruebergehend(r.status)) { spaeterNochmal(); break; }  // kein Netz oder Serverfehler
+          nochmalMs = 2000;
+          if (r.ok) { geliefert++; dochGespeichert(eintrag.pfad); }
+          else abgelehnt.set(eintrag.nr, r.status);        // von den Regeln abgelehnt: nicht endlos wiederholen
+          const rest = ablage.lies(WARTESCHLANGE, []);
+          const i = rest.findIndex(e => gleich(e, eintrag));
+          if (i < 0) continue;                             // inzwischen durch einen neueren Wert ersetzt
+          if (!r.ok) nichtGespeichert(eintrag.pfad, eintrag.aufgaben || { "": "" }, r.status);
+          rest.splice(i, 1);
+          ablage.schreib(WARTESCHLANGE, rest);
+          if (ablage.lies(WARTESCHLANGE, []).some(e => gleich(e, eintrag))) break;  // Ablage nimmt nichts an
+        }
+      } finally {
+        liefert = false;
+      }
+      return geliefert;
+    })();
+    return lieferung;
+  }
+
+  // Beim Laden: was nicht gespeichert wurde, wieder anzeigen; was noch wartet, nach 2 Sekunden versuchen
+  if (ablage.lies(WARTESCHLANGE, []).length) spaeterNochmal();
+  if (typeof setTimeout === "function") {
+    const uhr = setTimeout(zeigeNichtGespeichert, 0);
+    if (uhr && typeof uhr.unref === "function") uhr.unref();
   }
 
   function abmeldenIntern(grund) {
@@ -793,15 +912,42 @@ const Sync = (() => {
     schreib: (pfad, wert) => anfrage(pfad, "PUT", wert),
     ergaenze: (pfad, wert) => anfrage(pfad, "PATCH", wert),
     loesche: (pfad) => anfrage(pfad, "DELETE"),
-    async schreibSicher(pfad, wert) {
-      const r = await anfrage(pfad, "PUT", wert);
-      if (r.ok || r.status !== 0) return r;
-      const liste = ablage.lies(WARTESCHLANGE, []);
-      liste.push({ pfad, wert, zeit: Date.now() });
-      ablage.schreib(WARTESCHLANGE, liste);
-      return { ok: false, gepuffert: true };
+    /* Schreiben mit Offline-Rückfall: bei Netzausfall lokal puffern und später nachliefern.
+       Läuft immer über die Warteschlange, damit die Werte in der Reihenfolge ankommen, in der
+       sie entstanden: eine spätere Nachlieferung überschreibt nie einen neueren Wert.
+       Hängt die Verbindung, kommt die Antwort nach höchstens WARTEZEIT_MS (gepuffert).
+       Rückgabe {ok:true} | {ok:false, gepuffert:true} | {ok:false, status} (Regeln lehnen ab;
+       status 0 = weder geschrieben noch gepuffert, weil die Ablage nichts annimmt).
+       info = {aufgabe: "3", antwort: "Lava"}: wird angezeigt, falls diese Eingabe nicht gespeichert wird. */
+    async schreibSicher(pfad, wert, info) {
+      const aufgaben = info && info.aufgabe != null
+        ? { [String(info.aufgabe)]: info.antwort == null ? "" : String(info.antwort) } : { "": "" };
+      const nr = puffern(pfad, wert, aufgaben);
+      if (nr === null) {
+        const r = await anfrage(pfad, "PUT", wert);
+        if (r.ok) { dochGespeichert(pfad); return { ok: true }; }
+        nichtGespeichert(pfad, aufgaben, r.status);
+        return { ok: false, status: r.status };
+      }
+      let uhr;
+      await Promise.race([nachliefern(), new Promise(fertig => { uhr = setTimeout(fertig, WARTEZEIT_MS); })]);
+      clearTimeout(uhr);
+      if (abgelehnt.has(nr)) {
+        const status = abgelehnt.get(nr);
+        abgelehnt.delete(nr);
+        return { ok: false, status };
+      }
+      return ablage.lies(WARTESCHLANGE, []).some(e => e.pfad === pfad)
+        ? { ok: false, gepuffert: true } : { ok: true };
     },
     nachliefern,
+    /* Raum verlassen oder geschlossen: Wartendes für diesen Pfad nicht mehr nachliefern. */
+    verwirf(praefix) {
+      const bleibt = (e) => !e.pfad.startsWith(praefix);
+      ablage.schreib(WARTESCHLANGE, ablage.lies(WARTESCHLANGE, []).filter(bleibt));
+      if (gemerkt.some(e => !bleibt(e))) merkeAblehnung(gemerkt.filter(bleibt));
+      return liefert ? lieferung : Promise.resolve(0);
+    },
     get beiAbmeldung() { return beiAbmeldung; },
     set beiAbmeldung(f) { beiAbmeldung = f; },
     abmelden() { abmeldenIntern(null); },
@@ -1108,6 +1254,7 @@ function aufInfoReagieren(info, daten) {
 
 function raumGeschlossen() {
   Sync.stoppeTakt();
+  if (Zustand.sitzung) Sync.verwirf(`oeffentlich/raeume/${Zustand.sitzung.code}/`);
   Speicher.loesche("sitzung");
   Zustand.sitzung = null;
   Zustand.lauf = null;
@@ -1136,6 +1283,7 @@ function wartenBild() {
 async function raumVerlassen() {
   const s = Zustand.sitzung;
   Sync.stoppeTakt();
+  if (s && s.art === "raum") await Sync.verwirf(`oeffentlich/raeume/${s.code}/`);
   if (s && s.art === "raum") await Sync.loesche(`oeffentlich/raeume/${s.code}/spieler/${s.id}`);
   Speicher.loesche("sitzung");
   Zustand.sitzung = null; Zustand.lauf = null; Zustand.infoSignatur = null;
